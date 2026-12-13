@@ -446,7 +446,7 @@
     <div class="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl my-4">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <h3 class="text-lg font-bold text-slate-900">User Account</h3>
-        <button onclick="closeModal('accountModal')" class="text-slate-400 text-2xl leading-none">&times;</button>
+        <button id="accountModalClose" onclick="closeModal('accountModal')" class="text-slate-400 text-2xl leading-none">&times;</button>
       </div>
       <div id="accountContent" class="mt-4 space-y-4"></div>
     </div>
@@ -564,8 +564,38 @@
       }
     }
 
+    function openPaymentGate(account) {
+      const modal = document.getElementById('accountModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      modal.classList.add('z-[70]');
+      document.querySelector('header')?.classList.add('hidden');
+      document.getElementById('otherSalesWorkspace')?.classList.add('hidden');
+      document.getElementById('dashboardView')?.classList.add('hidden');
+      document.getElementById('accountContent').innerHTML = `
+        <div class="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-center">
+          <h2 class="text-lg font-bold text-slate-900">Your account access has run out</h2>
+          <p class="mt-2 text-sm text-slate-600">Only payments and payment history are available until access is restored.</p>
+        </div>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div><label class="block text-xs font-semibold text-slate-600">M-Pesa number</label><input id="paymentGatePhone" type="tel" value="${escapeHtml(account.phone || '')}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+          <div><label class="block text-xs font-semibold text-slate-600">Days to add</label><input id="paymentGateDays" type="number" min="1" value="30" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+          <div class="flex items-end"><button id="paymentGateBtn" type="button" onclick="startPaymentGatePayment()" class="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white">Pay with M-Pesa</button></div>
+        </div>
+        <p id="paymentGateStatus" class="text-xs text-slate-600"></p>
+        <div><h3 class="mb-2 text-xs font-bold uppercase text-slate-600">Payment history</h3><div id="paymentGateHistory" class="space-y-2"><p class="text-xs text-slate-500">Loading payment history...</p></div></div>`;
+      apiFetch('/api/account/payments').then(payments => {
+        document.getElementById('paymentGateHistory').innerHTML = payments.length ? payments.map(p => `<div class="rounded-lg border border-slate-200 px-3 py-2 text-xs"><span>${escapeHtml(p.created_at)} • ${p.days} days</span><strong class="ml-2">KSh ${Number(p.amount).toFixed(2)} • ${p.status === 'successful' ? 'Paid' : escapeHtml(p.status)}</strong>${p.mpesa_receipt ? `<p class="mt-1 text-emerald-700">M-Pesa token: ${escapeHtml(p.mpesa_receipt)}</p>` : ''}</div>`).join('') : '<p class="text-xs text-slate-500">No payments yet.</p>';
+      }).catch(() => {});
+    }
+
     function openAccountWorkspace(account) {
       const accountType = account?.account_type || 'medical';
+      const expiry = account?.access_expires_at ? new Date(account.access_expires_at).getTime() : 0;
+      if (expiry && expiry <= Date.now()) {
+        openPaymentGate(account);
+        return;
+      }
       applyWorkspaceVisibility(accountType);
       if (accountType === 'other') {
         currentSalesType = 'other';
@@ -1022,6 +1052,54 @@
       finally { setProcessing(button, false); }
     }
 
+    async function startPaymentGatePayment() {
+      const button = document.getElementById('paymentGateBtn');
+      const status = document.getElementById('paymentGateStatus');
+      const phoneNumber = document.getElementById('paymentGatePhone').value.replace(/[^0-9+]/g, '').trim();
+      const days = Math.max(1, Number(document.getElementById('paymentGateDays').value || 1));
+      if (button.disabled) return;
+      if (!phoneNumber) {
+        status.textContent = 'Enter the M-Pesa mobile number.';
+        return;
+      }
+      setProcessing(button, true, 'Waiting for M-Pesa...');
+      try {
+        const estimate = await apiFetch('/api/account/payments/stk-push', { method: 'POST', body: JSON.stringify({ days, phone_number: phoneNumber }) });
+        status.textContent = `Sending M-Pesa prompt for KSh ${estimate.amount.toFixed(2)}…`;
+        const response = await fetch(`${API_BASE}/api/stk-push`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: estimate.amount, phone_number: phoneNumber }) });
+        const result = await response.json();
+        if (!response.ok || result.success !== true) throw new Error(result.message || result.error || 'Could not send M-Pesa prompt.');
+        const statusTimer = setInterval(async () => {
+          try {
+            const statusResponse = await fetch(`${API_BASE}/api/status`);
+            const paymentStatus = await statusResponse.json();
+            if (paymentStatus.status !== true) return;
+            clearInterval(statusTimer);
+            const callback = paymentStatus.response || {};
+            const receipt = callback.MpesaReceiptNumber || callback.mpesa_receipt || callback.mpesa_token || callback.receipt_number;
+            const code = Number(callback.ResultCode ?? callback.result_code ?? callback.resultCode);
+            if (code === 0) {
+              await apiFetch(`/api/account/payments/${estimate.payment_id}/complete`, { method: 'POST', body: JSON.stringify({ callback, receipt, transaction_id: result.transaction_id || estimate.transaction_id }) });
+              status.textContent = `Paid • Amount: KSh ${estimate.amount.toFixed(2)} • M-Pesa token: ${receipt || 'Pending receipt'} • ${estimate.days} day${estimate.days === 1 ? '' : 's'} paid`;
+              DOCTOR = await apiFetch('/api/account/me');
+              document.getElementById('accountModal').classList.remove('z-[70]');
+              document.querySelector('header')?.classList.remove('hidden');
+              openAccountWorkspace(DOCTOR);
+            } else {
+              status.textContent = 'Payment not completed. Try again.';
+            }
+            setProcessing(button, false);
+          } catch (err) {
+            status.textContent = err.message || 'Could not confirm payment status.';
+            setProcessing(button, false);
+          }
+        }, 3000);
+      } catch (err) {
+        status.textContent = err.message;
+        setProcessing(button, false);
+      }
+    }
+
     async function openSalesModal() {
       document.getElementById('salesModalTitle').textContent = currentSalesType === 'other' ? 'Goods & Services Sales' : 'Medical Sales';
       document.getElementById('saleItem').placeholder = currentSalesType === 'other' ? 'Good or service sold' : 'Medical item sold';
@@ -1175,6 +1253,11 @@
       openModal('accountModal');
       try {
         DOCTOR = await apiFetch('/api/account/me');
+        if ((DOCTOR.remaining_ms || 0) <= 0) {
+          openPaymentGate(DOCTOR);
+          return;
+        }
+        document.getElementById('accountModalClose')?.classList.remove('hidden');
         const payments = await apiFetch('/api/account/payments');
         const notifications = await apiFetch('/api/account/notifications');
         const performance = await apiFetch('/api/account/performance');
