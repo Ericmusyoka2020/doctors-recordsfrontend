@@ -26,8 +26,33 @@
       <p id="loginError" class="mt-3 hidden text-sm text-rose-600"></p>
     </section>
 
+    <div id="editDoctorModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 p-4">
+      <div class="w-full max-w-xl rounded-xl bg-white p-5">
+        <div class="mb-4 flex items-center justify-between"><h2 class="text-lg font-bold">Edit user account</h2><button type="button" onclick="closeEditDoctorModal()" class="text-2xl text-slate-400">&times;</button></div>
+        <form id="editDoctorForm" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <input type="hidden" id="editDoctorId">
+          <div><label class="block text-xs font-semibold text-slate-600">Full name</label><input id="editDoctorName" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+          <div><label id="editDoctorHospitalLabel" class="block text-xs font-semibold text-slate-600">Hospital / Business name</label><input id="editDoctorHospital" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+          <div><label class="block text-xs font-semibold text-slate-600">Location</label><input id="editDoctorLocation" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+          <div><label class="block text-xs font-semibold text-slate-600">Mobile number</label><input id="editDoctorPhone" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+          <div><label class="block text-xs font-semibold text-slate-600">Email</label><input id="editDoctorEmail" type="email" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+          <div><label class="block text-xs font-semibold text-slate-600">Amount per day</label><input id="editDoctorDailyRate" type="number" min="1" step="0.01" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+          <div><label class="block text-xs font-semibold text-slate-600">Account type</label><select id="editDoctorAccountType" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="medical">Medical</option><option value="other">Goods & Services</option></select></div>
+          <div><label class="block text-xs font-semibold text-slate-600">Access expires</label><input id="editDoctorExpires" type="datetime-local" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></div>
+          <label class="flex items-center gap-2 text-sm"><input id="editDoctorPhoneVerified" type="checkbox"> Mobile number verified</label>
+          <label class="flex items-center gap-2 text-sm"><input id="editDoctorLoginOtp" type="checkbox"> Require login OTP</label>
+          <label class="flex items-center gap-2 text-sm"><input id="editDoctorSms" type="checkbox"> SMS notifications</label>
+          <label class="flex items-center gap-2 text-sm"><input id="editDoctorSuspended" type="checkbox"> Account suspended</label>
+          <button id="saveEditDoctorBtn" type="submit" class="sm:col-span-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white">Save changes</button>
+        </form>
+      </div>
+    </div>
+
     <section id="consoleSection" class="hidden space-y-5">
       <div class="flex justify-end"><button onclick="giftAllUsers(event)" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold">Gift free days to all users</button></div>
+      <div class="rounded-xl border border-slate-200 bg-white p-4">
+        <label class="flex items-center gap-2 text-sm font-semibold"><input id="globalPhoneVerification" type="checkbox" onchange="togglePhoneVerification(this.checked)"> Require OTP verification when users create accounts</label>
+      </div>
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-4" id="stats"></div>
       <div class="rounded-xl border border-slate-200 bg-white p-4">
         <h2 class="mb-3 text-sm font-bold uppercase text-slate-600">All-account visit performance</h2>
@@ -45,6 +70,11 @@
       </div>
 
       <div class="rounded-xl border border-slate-200 bg-white p-4">
+        <h2 class="mb-3 text-sm font-bold uppercase text-slate-600">User improvements</h2>
+        <div id="improvementList" class="space-y-2"></div>
+      </div>
+
+      <div class="rounded-xl border border-slate-200 bg-white p-4">
         <h2 class="mb-3 text-sm font-bold uppercase text-slate-600">Doctor accounts</h2>
         <div id="doctorList" class="space-y-2"></div>
       </div>
@@ -58,6 +88,7 @@
 
   <script>
     const DEPLOYED_BACKEND_URL = 'https://doctors-records.vercel.app';
+    const RENDER_BACKEND_URL = 'https://doctors-records.onrender.com';
     const LOCAL_BACKEND_URL = 'http://127.0.0.1:3000';
     const configuredBackend = new URLSearchParams(window.location.search).get('api')
       || window.MEDIFILE_API_BASE
@@ -66,14 +97,25 @@
     const isLocalFrontend = window.location.protocol === 'file:'
       || ['localhost', '127.0.0.1', '0.0.0.0'].includes(window.location.hostname);
     const API_BASE = isLocalFrontend ? LOCAL_BACKEND_URL : configuredBackend;
+    const API_BASES = isLocalFrontend ? [API_BASE] : [API_BASE, RENDER_BACKEND_URL];
     let adminPin = '';
     sessionStorage.removeItem('admin_pin');
 
     async function apiFetch(path, options = {}) {
-      const response = await fetch(API_BASE + path, {
+      let response;
+      let lastError;
+      for (const base of API_BASES) {
+        try {
+          response = await fetch(base + path, {
         ...options,
-        headers: { 'Content-Type': 'application/json', 'x-clinic-pin': adminPin, ...(options.headers || {}) }
-      });
+            headers: { 'Content-Type': 'application/json', 'x-clinic-pin': adminPin, ...(options.headers || {}) }
+          });
+          break;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      if (!response) throw lastError || new Error('Could not reach StackcraftsStudio API.');
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Request failed');
       return data;
@@ -133,6 +175,7 @@
 
     async function loadOverview() {
       const data = await apiFetch('/api/admin/overview');
+      document.getElementById('globalPhoneVerification').checked = data.phone_verification_required;
       document.getElementById('noticeTarget').innerHTML = '<option value="">All users</option>' + data.doctors.map(doctor => `<option value="${doctor.id}">${escapeHtml(doctor.full_name)}</option>`).join('');
       const graphMax = Math.max(1, ...data.visits_daily.map(item => Number(item.count || 0)));
       const graphWidth = 560;
@@ -155,33 +198,72 @@
           <div class="flex flex-wrap gap-2"><button onclick="editDoctor(event, ${doctor.id})" class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">Edit</button><button onclick="giftDoctor(event, ${doctor.id})" class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">Gift days</button><button onclick="setSuspended(event, ${doctor.id}, ${doctor.suspended ? 0 : 1})" class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">${doctor.suspended ? 'Restore' : 'Suspend'}</button></div>
         </article>`).join('') || '<p class="text-sm text-slate-500">No doctors yet.</p>';
 
+      document.getElementById('improvementList').innerHTML = data.improvements?.length ? data.improvements.map(comment => `<article class="rounded-lg border border-slate-200 p-3 text-sm"><strong>${escapeHtml(comment.full_name)}</strong><p class="mt-1 text-slate-600">${escapeHtml(comment.comment)}</p><p class="mt-1 text-xs text-slate-500">${escapeHtml(comment.created_at)}</p></article>`).join('') : '<p class="text-sm text-slate-500">No improvement comments.</p>';
+
       document.getElementById('reviewList').innerHTML = data.requests.map(request => `
         <article class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><div><strong>${escapeHtml(request.full_name)}</strong><p class="text-xs text-slate-600">${escapeHtml(request.reason)}</p></div><div><button onclick="review(${request.id}, 'restore')" class="mr-2 underline">Restore</button><button onclick="review(${request.id}, 'reject')" class="underline">Reject</button></div></article>`).join('') || '<p class="text-sm text-slate-500">No pending requests.</p>';
     }
 
     async function editDoctor(event, id) {
-      const button = event.currentTarget;
       const doctor = (await apiFetch('/api/admin/overview')).doctors.find(item => item.id === id);
       if (!doctor) return;
-      const fullName = prompt('Full name', doctor.full_name);
-      if (fullName === null) return;
-      const hospitalLabel = doctor.account_type === 'other' ? 'Business name' : 'Hospital name';
-      const hospital = prompt(hospitalLabel, doctor.hospital_name || '');
-      if (hospital === null) return;
-      const location = prompt('Location', doctor.location || '');
-      if (location === null) return;
-      const phone = prompt('Mobile number', doctor.phone || '');
-      if (phone === null) return;
-      const dailyRate = prompt('Amount per day (KSh)', doctor.daily_rate || (doctor.account_type === 'other' ? 30 : 50));
-      if (dailyRate === null) return;
-      setButtonProcessing(button, true, 'Processing...');
-      await apiFetch(`/api/admin/doctors/${id}`, { method: 'PUT', body: JSON.stringify({ full_name: fullName, hospital_name: hospital, location, phone, daily_rate: Number(dailyRate) }) });
-      await loadOverview();
-      setButtonProcessing(button, false);
+      document.getElementById('editDoctorId').value = doctor.id;
+      document.getElementById('editDoctorName').value = doctor.full_name || '';
+      document.getElementById('editDoctorHospitalLabel').textContent = doctor.account_type === 'other' ? 'Business name' : 'Hospital name';
+      document.getElementById('editDoctorHospital').value = doctor.hospital_name || '';
+      document.getElementById('editDoctorLocation').value = doctor.location || '';
+      document.getElementById('editDoctorPhone').value = doctor.phone || '';
+      document.getElementById('editDoctorEmail').value = doctor.email || '';
+      document.getElementById('editDoctorDailyRate').value = doctor.daily_rate || (doctor.account_type === 'other' ? 30 : 50);
+      document.getElementById('editDoctorAccountType').value = doctor.account_type === 'other' ? 'other' : 'medical';
+      document.getElementById('editDoctorExpires').value = doctor.access_expires_at ? doctor.access_expires_at.replace(' ', 'T').slice(0, 16) : '';
+      document.getElementById('editDoctorPhoneVerified').checked = !!doctor.phone_verified;
+      document.getElementById('editDoctorLoginOtp').checked = !!doctor.login_otp_required;
+      document.getElementById('editDoctorSms').checked = !!doctor.sms_notifications;
+      document.getElementById('editDoctorSuspended').checked = !!doctor.suspended;
+      document.getElementById('editDoctorModal').classList.remove('hidden');
     }
+
+    function closeEditDoctorModal() {
+      document.getElementById('editDoctorModal').classList.add('hidden');
+    }
+
+    document.getElementById('editDoctorForm').addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = document.getElementById('saveEditDoctorBtn');
+      setButtonProcessing(button, true, 'Processing...');
+      const id = document.getElementById('editDoctorId').value;
+      try {
+        await apiFetch(`/api/admin/doctors/${id}`, { method: 'PUT', body: JSON.stringify({
+          full_name: document.getElementById('editDoctorName').value,
+          hospital_name: document.getElementById('editDoctorHospital').value,
+          location: document.getElementById('editDoctorLocation').value,
+          phone: document.getElementById('editDoctorPhone').value,
+          email: document.getElementById('editDoctorEmail').value,
+          daily_rate: Number(document.getElementById('editDoctorDailyRate').value),
+          account_type: document.getElementById('editDoctorAccountType').value,
+          access_expires_at: document.getElementById('editDoctorExpires').value ? document.getElementById('editDoctorExpires').value.replace('T', ' ') + ':00' : '',
+          phone_verified: document.getElementById('editDoctorPhoneVerified').checked,
+          login_otp_required: document.getElementById('editDoctorLoginOtp').checked,
+          sms_notifications: document.getElementById('editDoctorSms').checked,
+          suspended: document.getElementById('editDoctorSuspended').checked
+        }) });
+        closeEditDoctorModal();
+        await loadOverview();
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        setButtonProcessing(button, false);
+      }
+    });
 
     async function changeDoctorAccountType(id, accountType) {
       await apiFetch(`/api/admin/doctors/${id}`, { method: 'PUT', body: JSON.stringify({ account_type: accountType }) });
+      await loadOverview();
+    }
+
+    async function togglePhoneVerification(enabled) {
+      await apiFetch('/api/admin/phone-verification', { method: 'PUT', body: JSON.stringify({ enabled }) });
       await loadOverview();
     }
 
