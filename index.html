@@ -1,9 +1,10 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="medifile-api-base" content="https://datadatanest.vercel.app" />
+  <meta name="medifile-api-base" content="https://doctors-records.vercel.app" />
   <title>StackcraftsStudio Datanest</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
@@ -646,7 +647,7 @@
     }
 
     const DEPLOYED_BACKEND_URL = 'https://doctors-records.vercel.app';
-    const LOCAL_BACKEND_URL = 'https://doctors-records.vercel.app';
+    const LOCAL_BACKEND_URL = 'http://127.0.0.1:3000';
     const configuredBackend = new URLSearchParams(window.location.search).get('api')
       || window.MEDIFILE_API_BASE
       || document.querySelector('meta[name="medifile-api-base"]')?.content
